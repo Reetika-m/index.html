@@ -1,15 +1,87 @@
-name: CI
+name: Full Pipeline
 on: [push, workflow_dispatch]
 
 jobs:
+  # JOB 1: compile the Java code and package it as a jar file
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - run: echo "Building..."
+      - name: Get the code
+        uses: actions/checkout@v4
 
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Compile Java
+        run: |
+          mkdir out
+          javac -d out Hello.java
+
+      - name: Package into a jar
+        run: jar cfe app.jar Hello -C out .
+
+      - name: Save the jar for the next job
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-jar
+          path: app.jar
+
+  # JOB 2: check the HTML and CSS (runs at the same time as build)
+  web-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Check the files exist
+        run: |
+          test -f index.html
+          test -f style.css
+
+      - name: Check HTML links to the CSS file
+        run: grep -q 'href="style.css"' index.html
+
+      - name: Set up Node (needed for the HTML and CSS checkers)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Lint HTML
+        run: npx --yes htmlhint index.html
+
+      - name: Lint CSS
+        run: |
+          echo '{"rules":{"block-no-empty":true,"color-no-invalid-hex":true,"property-no-unknown":true}}' > .stylelintrc.json
+          npx --yes stylelint style.css
+
+  # JOB 3: run the packaged program and check its output
   test:
     runs-on: ubuntu-latest
     needs: build
     steps:
-      - run: echo "Testing..."
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Get the jar from the build job
+        uses: actions/download-artifact@v4
+        with:
+          name: app-jar
+
+      - name: Run the program
+        run: java -jar app.jar | tee output.txt
+
+      - name: Check the output is correct
+        run: grep -q "Hello from GitHub Actions" output.txt
+
+  # JOB 4: final summary, only runs if everything before it passed
+  all-good:
+    runs-on: ubuntu-latest
+    needs: [test, web-checks]
+    steps:
+      - run: echo "Build, tests and web checks all passed"
